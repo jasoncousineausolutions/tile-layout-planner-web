@@ -303,6 +303,33 @@ for (const [label, viewport] of [['desktop', { width: 1280, height: 800 }], ['ph
     expect(r2.ok && r2.pattern === 'grid' && r2.v === 8, 'a file from the future should load as a grid: ' + JSON.stringify(r2));
     expect(page.errors.length === 0, page.errors.join(' | '));
   });
+  await step('stacked corners: a typed length that lands on an existing corner closes the shape, and old files with stacked corners heal on load', async () => {
+    await page.evaluate(() => { app.vertices = []; app.lines = []; app.clearSelection(); app.redraw(); });
+    await page.click('.tab[data-tab="surfaceDesign"]');
+    await page.click('#btnAddLine');
+    const box = await page.locator('#canvas').boundingBox(), w = 30, h = 20;
+    // fit the rectangle on screen whatever the last step left the view at
+    const z = Math.min(box.width * 0.5 / (w * 10.8), box.height * 0.5 / (h * 10.8));
+    await page.evaluate((zz) => { app.zoom = zz; app.panX = 0; app.panY = 0; app.redraw(); }, z);
+    const pxW = w * 10.8 * z, pxH = h * 10.8 * z;
+    const vs = async (i) => { const v = await page.evaluate((k) => ({ ...app.vertices[k] }), i); return screenOf(page, v.x, v.y); };
+    const answer = async (t) => { await page.waitForSelector('#customPromptInput', { state: 'visible', timeout: 2000 }); await page.fill('#customPromptInput', String(t)); await page.click('#customPromptOk'); await page.waitForTimeout(80); };
+    const x0 = box.x + box.width * 0.2, y0 = box.y + box.height * 0.2;
+    await page.mouse.click(x0, y0); await page.mouse.click(x0 + pxW, y0); await answer(w);
+    let p = await vs(1); await page.mouse.click(p.x, p.y); await page.mouse.click(p.x, p.y + pxH); await answer(h);
+    p = await vs(2); await page.mouse.click(p.x, p.y); await page.mouse.click(p.x - pxW, p.y); await answer(w);
+    // last wall: stop halfway (nowhere near the first corner) and type the full height, so the end lands exactly on corner 0
+    p = await vs(3); await page.mouse.click(p.x, p.y); await page.mouse.click(p.x, p.y - pxH / 2); await answer(h);
+    await page.click('.tab[data-tab="finalize"]'); await page.waitForTimeout(250);
+    let r = await state(page);
+    expect(r.v === 4 && r.l === 4 && r.surfaces === 1, 'the rectangle did not close: ' + JSON.stringify(r));
+    // a file saved with two vertices stacked on one corner (as earlier versions could) loads as one closed surface
+    const k = 10.8, q = (x, y) => ({ x: x * k, y: y * k });
+    const stacked = { format: 'tile-planner-design', version: '1.1', appState: { unitMode: 'decimal2', currentTab: 'surfaceDesign', zoom: 1, panX: 0, panY: 0 }, tileLayout: { tileWidthInches: 24, tileHeightInches: 12, groutWidthInches: 0, bondOffset: 0, rotationDegrees: 0, offsetXInches: 0, offsetYInches: 0 }, surface: { vertices: [q(0, 0), q(40, 0), q(40, 30), q(0, 30), q(0, 0)], lines: [[0, 1], [1, 2], [2, 3], [3, 4]] } };
+    r = await page.evaluate((j) => { const res = app.importDesign(j); app.detectSurfaces(); return { ok: res.success, v: app.vertices.length, l: app.lines.length, s: app.detectedSurfaces.length }; }, JSON.stringify(stacked));
+    expect(r.ok && r.v === 4 && r.l === 4 && r.s === 1, 'the stacked corner was not merged on load: ' + JSON.stringify(r));
+    expect(page.errors.length === 0, page.errors.join(' | '));
+  });
   await step('metric (cm): labels, boxes and the estimate use centimetres, typing a bare number means cm, and it saves and loads', async () => {
     await page.evaluate(() => { const k = 10.8, p = (x, y) => ({ x: x * k, y: y * k }); app.importDesign(JSON.stringify({ format: 'tile-planner-design', version: '1.1', appState: { unitMode: 'decimal2', currentTab: 'tileLayout', zoom: 1, panX: 0, panY: 0 }, tileLayout: { tileWidthInches: 24, tileHeightInches: 12, groutWidthInches: 0.125, tileDepthInches: 0.5, groutType: 'sanded', bondOffset: 0, rotationDegrees: 0, offsetXInches: 0, offsetYInches: 0 }, surface: { vertices: [p(0, 0), p(50, 0), p(50, 38), p(0, 38)], lines: [[0, 1], [1, 2], [2, 3], [3, 0]] } })); });
     await page.evaluate(() => { const el = document.getElementById('unitMode'); el.value = 'metricCm'; el.dispatchEvent(new Event('change', { bubbles: true })); });

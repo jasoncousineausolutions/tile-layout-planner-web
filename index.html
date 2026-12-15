@@ -1756,7 +1756,7 @@
     <div id="canvasContainer">
         <canvas id="canvas"></canvas>
         <a id="watermark" href="https://www.jasoncousineau.com/free-tools/tile-planner" target="_blank">
-            <span>JCS Tile Layout Planner V1.30</span>
+            <span>JCS Tile Layout Planner V1.31</span>
             <span>Jason Cousineau Solutions Inc.</span>
         </a>
         <div id="floatingActions">
@@ -2194,6 +2194,9 @@
         },
         
         COLLINEAR_TOLERANCE: 0.001,
+        // Corners closer than this are the same corner, whatever the snap mode. Without it, a typed length that lands exactly on an
+        // existing corner leaves two stacked vertices, the outline never closes and the surface can't be selected.
+        COINCIDENT_VERTEX_INCHES: 1 / 64,
         
         // Unit conversions
         MM_PER_INCH: 25.4,
@@ -3882,6 +3885,27 @@
             return newSegments;
         }
 
+        // Merge every pair of vertices that sit on the same spot (within COINCIDENT_VERTEX_INCHES). Returns how many were merged.
+        mergeCoincidentVertices() {
+            const tol = CONFIG.COINCIDENT_VERTEX_INCHES * CONFIG.PIXELS_PER_INCH;
+            let merged = 0;
+            for (let i = 0; i < this.vertices.length; i++) {
+                for (let j = this.vertices.length - 1; j > i; j--) {
+                    if (distance(this.vertices[i], this.vertices[j]) <= tol) {
+                        this.mergeVertices(j, i);
+                        merged++;
+                    }
+                }
+            }
+            if (merged > 0) {
+                // Multi-selection indices and stored drag-start positions no longer line up after a merge.
+                this.selectedVertices = [];
+                this.selectedLine = null;
+                this.originalPositions = null;
+            }
+            return merged;
+        }
+
         removeDuplicateLines() {
             const lineSet = new Set();
             this.lines = this.lines.filter(([a, b]) => {
@@ -4820,6 +4844,9 @@
                 // Apply surface
                 this.vertices = data.surface.vertices.map(v => ({ x: v.x, y: v.y }));
                 this.lines = data.surface.lines.map(l => [l[0], l[1]]);
+                // Heal designs saved with stacked duplicate corners (they kept surfaces from closing).
+                this.mergeCoincidentVertices();
+                this.removeDuplicateLines();
                 
                 // Apply app state FIRST (unitMode needed for field formatting)
                 if (data.appState) {
@@ -6335,6 +6362,7 @@
                 }
             }
             
+            if (this.isDragging) this.mergeCoincidentVertices();
             this.isDragging = false;
             this.redraw();
         }
@@ -6423,6 +6451,7 @@
                     const newSegments = this.processNewLineIntersections(this.firstVertex, vIdx);
                     for (const [v1, v2] of newSegments) this.lines.push([v1, v2]);
                     this.removeDuplicateLines();
+                    this.mergeCoincidentVertices();
                 }
                 
                 this.firstVertex = null;
@@ -6527,7 +6556,7 @@
             ctx.textAlign = 'right';
             ctx.textBaseline = 'bottom';
             ctx.font = '500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-            ctx.fillText('JCS Tile Layout Planner V1.30', w - 14, h - 22);
+            ctx.fillText('JCS Tile Layout Planner V1.31', w - 14, h - 22);
             ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
             ctx.fillText('Jason Cousineau Solutions Inc.', w - 14, h - 8);
             ctx.restore();
